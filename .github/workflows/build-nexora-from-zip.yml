@@ -1,0 +1,56 @@
+name: Build NEXORA for Windows
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "Nexora-GitHub-Windows-Ready-2.0.1.zip"
+      - ".github/workflows/build-nexora-from-zip.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Extract NEXORA source ZIP
+        shell: pwsh
+        run: |
+          $zip = "Nexora-GitHub-Windows-Ready-2.0.1.zip"
+          if (!(Test-Path $zip)) {
+            throw "No se encontró $zip en la raíz del repositorio."
+          }
+          Expand-Archive -LiteralPath $zip -DestinationPath "nexora-src" -Force
+          if (!(Test-Path "nexora-src/package.json")) {
+            throw "El ZIP no contiene package.json en su raíz."
+          }
+
+      - name: Install dependencies
+        working-directory: nexora-src
+        run: npm install --no-audit --no-fund
+
+      - name: Run tests
+        working-directory: nexora-src
+        run: npm test
+
+      - name: Build Windows installer and portable app
+        working-directory: nexora-src
+        run: npm run dist:win
+
+      - name: Upload Windows EXE files
+        uses: actions/upload-artifact@v4
+        with:
+          name: NEXORA-Windows-2.0.1
+          path: |
+            nexora-src/release/*.exe
+          if-no-files-found: error
+          retention-days: 14
