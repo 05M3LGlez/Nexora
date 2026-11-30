@@ -23,8 +23,6 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
-          cache-dependency-path: "**/package-lock.json"
 
       - name: Extract and validate NEXORA source ZIP
         id: source
@@ -75,8 +73,8 @@ jobs:
         shell: pwsh
         working-directory: ${{ steps.source.outputs.project_dir }}
         run: |
-          $executables = Get-ChildItem -LiteralPath "release" -Filter "*.exe" -File
-          if (!$executables -or $executables.Count -lt 1) {
+          $executables = @(Get-ChildItem -LiteralPath "release" -Filter "*.exe" -File)
+          if ($executables.Count -lt 1) {
             throw "La compilación terminó sin generar archivos .exe."
           }
 
