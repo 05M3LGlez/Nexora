@@ -3,12 +3,14 @@ name: Build NEXORA for Windows
 on:
   workflow_dispatch:
   push:
+    branches:
+      - main
     paths:
-      - "Nexora-GitHub-Windows-Ready-2.0.1.zip"
+      - "NEXORA-PrismasCars-Windows-2.0.1-GitHub-Actions.zip"
       - ".github/workflows/build-nexora-from-zip.yml"
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build-windows:
@@ -21,36 +23,85 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
+          cache: npm
+          cache-dependency-path: "**/package-lock.json"
 
-      - name: Extract NEXORA source ZIP
+      - name: Extract and validate NEXORA source ZIP
+        id: source
         shell: pwsh
         run: |
-          $zip = "Nexora-GitHub-Windows-Ready-2.0.1.zip"
-          if (!(Test-Path $zip)) {
-            throw "No se encontró $zip en la raíz del repositorio."
-          }
-          Expand-Archive -LiteralPath $zip -DestinationPath "nexora-src" -Force
-          if (!(Test-Path "nexora-src/package.json")) {
-            throw "El ZIP no contiene package.json en su raíz."
+          $zip = "NEXORA-PrismasCars-Windows-2.0.1-GitHub-Actions.zip"
+          if (!(Test-Path -LiteralPath $zip)) {
+            throw "No se encontró el archivo fuente: $zip"
           }
 
+          Expand-Archive -LiteralPath $zip -DestinationPath "nexora-src" -Force
+
+          $manifestFile = Get-ChildItem -LiteralPath "nexora-src" -Filter "package.json" -File -Recurse |
+            Where-Object { $_.FullName -notmatch '[\\/]node_modules([\\/]|$)' } |
+            Select-Object -First 1
+
+          if (!$manifestFile) {
+            throw "El ZIP no contiene package.json. Revisa la estructura del archivo fuente."
+          }
+
+          $manifest = Get-Content -LiteralPath $manifestFile.FullName -Raw | ConvertFrom-Json
+          if (!$manifest.scripts.'dist:win') {
+            throw "package.json no define el script dist:win."
+          }
+
+          $projectDir = (Resolve-Path -LiteralPath $manifestFile.DirectoryName).Path
+          "project_dir=$projectDir" >> $env:GITHUB_OUTPUT
+          "version=$($manifest.version)" >> $env:GITHUB_OUTPUT
+          "product_name=$($manifest.productName)" >> $env:GITHUB_OUTPUT
+
+          Write-Host "Proyecto detectado: $($manifest.productName)"
+          Write-Host "Versión: $($manifest.version)"
+          Write-Host "Directorio: $projectDir"
+
       - name: Install dependencies
-        working-directory: nexora-src
+        working-directory: ${{ steps.source.outputs.project_dir }}
         run: npm install --no-audit --no-fund
 
       - name: Run tests
-        working-directory: nexora-src
+        working-directory: ${{ steps.source.outputs.project_dir }}
         run: npm test
 
       - name: Build Windows installer and portable app
-        working-directory: nexora-src
+        working-directory: ${{ steps.source.outputs.project_dir }}
         run: npm run dist:win
 
-      - name: Upload Windows EXE files
+      - name: Verify Windows executables
+        shell: pwsh
+        working-directory: ${{ steps.source.outputs.project_dir }}
+        run: |
+          $executables = Get-ChildItem -LiteralPath "release" -Filter "*.exe" -File
+          if (!$executables -or $executables.Count -lt 1) {
+            throw "La compilación terminó sin generar archivos .exe."
+          }
+
+          $executables | ForEach-Object {
+            Write-Host "$($_.Name) ($($_.Length) bytes)"
+          }
+
+      - name: Upload Windows executables
         uses: actions/upload-artifact@v4
         with:
-          name: NEXORA-Windows-2.0.1
-          path: |
-            nexora-src/release/*.exe
+          name: NEXORA-Windows-v${{ steps.source.outputs.version }}
+          path: ${{ steps.source.outputs.project_dir }}/release/*.exe
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 30
+
+      - name: Publish Windows installers to GitHub Releases
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.source.outputs.version }}
+          name: ${{ steps.source.outputs.product_name }} v${{ steps.source.outputs.version }}
+          target_commitish: ${{ github.sha }}
+          files: ${{ steps.source.outputs.project_dir }}/release/*.exe
+          overwrite_files: true
+          fail_on_unmatched_files: true
+          generate_release_notes: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
