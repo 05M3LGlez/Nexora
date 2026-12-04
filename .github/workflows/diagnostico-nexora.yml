@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - diagnostico-temporal-nexora
+      - main
     paths:
       - ".github/workflows/diagnostico-nexora.yml"
   workflow_dispatch:
