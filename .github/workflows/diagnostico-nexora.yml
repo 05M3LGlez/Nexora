@@ -1,0 +1,117 @@
+name: Diagnostico temporal de NEXORA
+
+on:
+  push:
+    branches:
+      - diagnostico-temporal-nexora
+    paths:
+      - ".github/workflows/diagnostico-nexora.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  inspect-source:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - name: Descargar repositorio
+        uses: actions/checkout@v4
+
+      - name: Extraer y analizar el paquete sin ejecutar la aplicación
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $zip = Join-Path $PWD "NEXORA-PrismasCars-Windows-2.0.1-GitHub-Actions.zip"
+          if (!(Test-Path $zip)) {
+            $candidate = Get-ChildItem -Path $PWD -Filter "*.zip" -File | Select-Object -First 1
+            if ($null -eq $candidate) { throw "No se encontró el ZIP de código fuente de NEXORA." }
+            $zip = $candidate.FullName
+          }
+
+          $root = Join-Path $env:RUNNER_TEMP "nexora-source"
+          New-Item -ItemType Directory -Force -Path $root | Out-Null
+          Expand-Archive -LiteralPath $zip -DestinationPath $root -Force
+
+          $report = Join-Path $PWD "INFORME-NEXORA.md"
+          $lines = [System.Collections.Generic.List[string]]::new()
+          $lines.Add("# Informe estático de NEXORA")
+          $lines.Add("")
+          $lines.Add("> Análisis estático. La aplicación, scripts npm y dependencias NO se ejecutaron.")
+          $lines.Add("")
+          $lines.Add("## Archivos principales")
+          $files = Get-ChildItem -LiteralPath $root -Recurse -File |
+            Where-Object { $_.FullName -notmatch '\\(node_modules|\.git|dist|build|release)\\' }
+          $files | Select-Object -First 250 | ForEach-Object {
+            $lines.Add("- " + $_.FullName.Substring($root.Length + 1))
+          }
+          $lines.Add("")
+          $pkgFiles = Get-ChildItem -LiteralPath $root -Filter "package.json" -Recurse -File |
+            Where-Object { $_.FullName -notmatch '\\node_modules\\' }
+          foreach ($pkgFile in $pkgFiles) {
+            try {
+              $pkg = Get-Content -LiteralPath $pkgFile.FullName -Raw | ConvertFrom-Json
+              $lines.Add("## package.json: " + $pkgFile.FullName.Substring($root.Length + 1))
+              foreach ($key in @("name","productName","version","description","main")) {
+                if ($pkg.$key) { $lines.Add("- **$key**: " + [string]$pkg.$key) }
+              }
+              if ($pkg.scripts) {
+                $lines.Add("")
+                $lines.Add("### Scripts declarados")
+                $pkg.scripts.PSObject.Properties | ForEach-Object {
+                  $lines.Add("- " + $_.Name + ": " + [string]$_.Value)
+                }
+              }
+              foreach ($depName in @("dependencies","devDependencies")) {
+                if ($pkg.$depName) {
+                  $lines.Add("")
+                  $lines.Add("### $depName")
+                  $pkg.$depName.PSObject.Properties | ForEach-Object {
+                    $lines.Add("- " + $_.Name + " " + [string]$_.Value)
+                  }
+                }
+              }
+            } catch {
+              $lines.Add("- No se pudo interpretar " + $pkgFile.FullName)
+            }
+          }
+
+          $lines.Add("")
+          $lines.Add("## Indicadores de interfaz y funcionalidad")
+          $patterns = @(
+            'BrowserWindow','webview','createRoot','createApp','router','Routes','Route',
+            'ipcMain','ipcRenderer','contextBridge','localStorage','sessionStorage',
+            'sqlite','prisma','firebase','supabase','fetch\(','axios','express\(',
+            'onClick','addEventListener','aria-label','placeholder=','<button',
+            'menuItem','tray','notification','autoUpdater'
+          )
+          $sourceFiles = $files | Where-Object { $_.Extension -in @(".js",".jsx",".ts",".tsx",".html",".vue",".svelte",".css") }
+          foreach ($pattern in $patterns) {
+            $hits = $sourceFiles | Select-String -Pattern $pattern -List -ErrorAction SilentlyContinue
+            if ($hits) {
+              $lines.Add("- **" + $pattern + "**: " + (($hits | Select-Object -First 12 | ForEach-Object {
+                $_.Path.Substring($root.Length + 1)
+              }) -join ", "))
+            }
+          }
+
+          $lines.Add("")
+          $lines.Add("## Resumen de estructura")
+          $lines.Add("- Total de archivos inspeccionados: " + $files.Count)
+          $lines.Add("- Archivos de interfaz/código: " + $sourceFiles.Count)
+          $lines.Add("- Archivos package.json: " + $pkgFiles.Count)
+          $lines.Add("")
+          $lines.Add("## Alcance y limitaciones")
+          $lines.Add("- No se ejecutó código del paquete ni se instalaron dependencias.")
+          $lines.Add("- Este informe identifica estructura y tecnologías; no certifica que los botones o flujos funcionen.")
+          $lines.Add("- La revisión funcional requiere inspección dirigida y pruebas de la aplicación.")
+          Set-Content -LiteralPath $report -Value $lines -Encoding UTF8
+
+      - name: Publicar informe descargable
+        uses: actions/upload-artifact@v4
+        with:
+          name: informe-estatico-nexora
+          path: INFORME-NEXORA.md
+          if-no-files-found: error
+          retention-days: 7
