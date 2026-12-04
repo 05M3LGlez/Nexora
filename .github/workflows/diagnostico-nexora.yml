@@ -107,6 +107,20 @@ jobs:
           $lines.Add("- No se ejecutó código del paquete ni se instalaron dependencias.")
           $lines.Add("- Este informe identifica estructura y tecnologías; no certifica que los botones o flujos funcionen.")
           $lines.Add("- La revisión funcional requiere inspección dirigida y pruebas de la aplicación.")
+          $lines.Add("")
+          $lines.Add("## Código fuente relevante para revisión")
+          $includeNames = @("index.html","app.js","finance.js","intelligence.js","security.js","main.cjs","ui-smoke.test.js","finance.test.js","intelligence.test.js","security.test.js","windows-desktop.test.js","TEST-REPORT.md","README.md")
+          foreach ($name in $includeNames) {
+            $matches = $files | Where-Object { $_.Name -eq $name }
+            foreach ($item in $matches) {
+              $relative = $item.FullName.Substring($root.Length + 1)
+              $lines.Add("")
+              $lines.Add("### " + $relative)
+              $lines.Add("```")
+              $lines.Add((Get-Content -LiteralPath $item.FullName -Raw))
+              $lines.Add("```")
+            }
+          }
           Set-Content -LiteralPath $report -Value $lines -Encoding UTF8
 
       - name: Publicar informe descargable
